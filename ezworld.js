@@ -2018,7 +2018,7 @@
     var t = e.target; if (!t || !t.getAttribute || !t.getAttribute('data-h')) return;
     var id = t.getAttribute('data-id'), kind = t.getAttribute('data-h'), prices = G.inv.hp || {}, price = prices[id] || HELIS[id].price, now = performance.now();
     var item = id, cost = price;
-    if (G.hArm === item && now < G.hArmT) { G.hArm = ''; send({ t: 'buy', item: item }); renderInv(); return; }
+    if (G.hArm === item && now < G.hArmT) { G.hArm = ''; send({ t: 'buy', item: item }); closeShop(); return; }
     if (balance() < cost) { $('ew-shop-note').textContent = 'You need ' + fmt(cost) + ' PlaceBux (you have ' + fmt(balance()) + ').'; return; }
     $('ew-shop-note').textContent = ''; G.hArm = item; G.hArmT = now + 3000; renderInv();
   }
@@ -2252,7 +2252,7 @@
   function jetShopClick(e) {
     var t = e.target; if (!t || !t.getAttribute || !t.getAttribute('data-j')) return;
     var id = t.getAttribute('data-id'), kind = t.getAttribute('data-j'), prices = G.inv.jp || {}, price = prices[id] || JETS[id].price, now = performance.now();
-    if (G.jArm === id && now < G.jArmT) { G.jArm = ''; send({ t: 'buy', item: id }); renderInv(); return; }
+    if (G.jArm === id && now < G.jArmT) { G.jArm = ''; send({ t: 'buy', item: id }); closeShop(); return; }
     if (balance() < price) { $('ew-shop-note').textContent = 'You need ' + fmt(price) + ' PlaceBux (you have ' + fmt(balance()) + ').'; return; }
     $('ew-shop-note').textContent = ''; G.jArm = id; G.jArmT = now + 3000; renderInv();
   }
@@ -3086,7 +3086,7 @@
   function carShopClick(e) {
     var t = e.target; if (!t || !t.getAttribute || !t.getAttribute('data-c')) return;
     var id = t.getAttribute('data-id'), kind = t.getAttribute('data-c'), prices = G.inv.cp || {}, price = prices[id] || CARS[id].price, now = performance.now();
-    if (G.cArm === id && now < G.cArmT) { G.cArm = ''; send({ t: 'buy', item: id }); renderInv(); return; }
+    if (G.cArm === id && now < G.cArmT) { G.cArm = ''; send({ t: 'buy', item: id }); closeShop(); return; }
     if (balance() < price) { $('ew-shop-note').textContent = 'You need ' + fmt(price) + ' PlaceBux (you have ' + fmt(balance()) + ').'; return; }
     $('ew-shop-note').textContent = ''; G.cArm = id; G.cArmT = now + 3000; renderInv();
   }
