@@ -11875,5 +11875,277 @@ setInterval(() => { if (!document.hidden) ezpVersionCheck(); }, 120000);
   renderMenuHome();
 })();
 </script>
+<style id="xmas-css">
+/* EzPlace Christmas theme. Everything is scoped under body.xmas. */
+
+/* ---- palette: cranberry, pine, cream, wood, a little gold (skipped when the player picked a custom theme) ---- */
+:root:not(:has(#ezp-user-theme)) body.xmas {
+  --bg-primary: #0f1a13;
+  --bg-secondary: #15231a;
+  --bg-tertiary: #2b1d14;
+  --bg-elevated: #33241a;
+  --bg-hover: #43301f;
+  --border: #4a3322;
+  --border-light: #6b4a30;
+  --text-primary: #f6efdc;
+  --text-secondary: #d2c9ad;
+  --text-muted: #96a08a;
+  --accent: #cf2f45;
+  --accent-hover: #e8475c;
+  --accent-dim: rgba(207,47,69,0.22);
+  --green: #6fcf7f;
+  --red: #f0596b;
+  --yellow: #f2c14e;
+  --gold: #f2c14e;
+  --teal: #7fd3b0;
+  --surface: #1a2a1f;
+  --input-bg: #0f1a13;
+  --scrollbar: #4a3322;
+  --scrollbar-hover: #6b4a30;
+}
+body.xmas { background: var(--bg-primary); }
+body.xmas #lobby-bg-overlay { background: rgba(8, 20, 12, 0.62); }
+body.xmas.menu-open.in-lobby #menu { background: rgba(6, 16, 10, 0.34); }
+body.xmas.menu-open.in-lobby #menu-bubble { background: rgba(18, 30, 22, 0.9); }
+
+/* ---- hard pixel shadows instead of soft glow ---- */
+body.xmas .win-btn:hover { box-shadow: 0 2px 0 #7a1626; transform: translateY(-1px); }
+body.xmas .win-btn:active { box-shadow: none; transform: translateY(0); }
+body.xmas .win-input:focus { box-shadow: 0 0 0 2px var(--accent-dim); }
+body.xmas #menu-bubble {
+  background: #162418;
+  border-color: #6b4a30;
+  box-shadow: 0 0 0 2px #1d120b, 0 6px 0 2px #1d120b;
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+body.xmas #menu-bubble .menu-btn { border-color: rgba(246,239,220,0.09); }
+body.xmas #menu-bubble .menu-btn:hover { border-color: rgba(242,193,78,0.45); }
+body.xmas #menu-bubble .menu-btn.primary { box-shadow: 0 3px 0 #7a1626; }
+body.xmas #menu-bubble .menu-btn.primary:active { box-shadow: none; transform: translateY(2px); }
+body.xmas #menu-body { border-top-color: transparent; }
+body.xmas #menu-online .mo-dot { box-shadow: none; }
+
+/* ---- snow drift on the top edge of the menu card ---- */
+body.xmas #menu-bubble::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 10px;
+  background: var(--xm-drift) repeat-x 0 0 / 80px 10px; image-rendering: pixelated; pointer-events: none;
+}
+
+/* ---- santa hat on the menu title ---- */
+body.xmas #menu-title { position: relative; }
+body.xmas #menu-title::after {
+  content: ""; position: absolute; left: -5px; top: -13px; width: 24px; height: 20px;
+  background: var(--xm-hat) no-repeat 0 0 / 24px 20px; image-rendering: pixelated; pointer-events: none;
+}
+
+/* ---- candy cane divider under the menu header ---- */
+body.xmas #menu-head::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 4px; z-index: 1;
+  background: var(--xm-cane) repeat-x 0 0 / 8px 4px; image-rendering: pixelated; pointer-events: none;
+}
+
+/* ---- string of lights: header bars carry a small version behind their buttons ---- */
+body.xmas #header, body.xmas #ew-header {
+  background-image: var(--xm-lights-a); background-repeat: repeat-x; background-position: 0 0;
+  background-size: 52px 9px; image-rendering: pixelated;
+  animation: xm-blink 2.4s step-end infinite;
+}
+/* full-size strip on the menu screens */
+body.xmas #xmas-lights {
+  position: fixed; top: 0; left: 0; right: 0; height: 27px; z-index: 45; display: none; pointer-events: none;
+  background: var(--xm-lights-a) repeat-x 0 0 / 156px 27px; image-rendering: pixelated;
+  animation: xm-blink 2.4s step-end infinite;
+}
+body.xmas.menu-open #xmas-lights { display: block; }
+body.xmas.menu-open.in-lobby #xmas-lights { display: block; }
+@keyframes xm-blink {
+  0%   { background-image: var(--xm-lights-a); }
+  50%  { background-image: var(--xm-lights-b); }
+}
+
+/* ---- corner tree and presents (landing menu only) ---- */
+body.xmas #xmas-tree {
+  position: fixed; left: 14px; bottom: 10px; width: 108px; height: 84px; z-index: 45; display: none; pointer-events: none;
+  background: var(--xm-tree) no-repeat 0 100% / 108px 84px; image-rendering: pixelated;
+}
+body.xmas.menu-open:not(.in-lobby) #xmas-tree { display: block; }
+@media (max-width: 1000px), (max-height: 640px) { body.xmas #xmas-tree { display: none !important; } }
+
+/* ---- snow ---- */
+body.xmas #xmas-snow {
+  position: fixed; left: 0; top: 0; width: 100%; height: 100%; z-index: 46; pointer-events: none; image-rendering: pixelated;
+}
+body.xmas.xmas-ew #xmas-snow { z-index: 81; }
+
+@media (max-width: 700px) {
+  body.xmas #xmas-lights { height: 18px; background-size: 104px 18px; }
+  body.xmas #menu-title::after { left: -5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.xmas #header, body.xmas #ew-header, body.xmas #xmas-lights { animation: none; }
+}
+
+</style>
+<script id="xmas-js">
+/* EzPlace Christmas theme: December only (visitor's local date). ?xmas=1 forces on, ?xmas=0 forces off. */
+(function () {
+  'use strict';
+  var q = ''; try { q = new URLSearchParams(location.search).get('xmas'); } catch (e) {}
+  var on = q === '1' ? true : q === '0' ? false : new Date().getMonth() === 11;
+  if (!on) { if (document.body) document.body.classList.remove('xmas'); return; }
+
+  function boot() {
+    var body = document.body;
+    if (!body || document.getElementById('xmas-lights')) return;
+    body.classList.add('xmas');
+
+    /* ---------- tiny pixel-art SVG maker ---------- */
+    function svg(w, h, unit, rects) {
+      var s = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w * unit + '" height="' + h * unit + '" viewBox="0 0 ' + w + ' ' + h + '" shape-rendering="crispEdges">' + rects + '</svg>';
+      return 'url("data:image/svg+xml,' + encodeURIComponent(s) + '")';
+    }
+    function px(x, y, c, w, h) { return '<rect x="' + x + '" y="' + y + '" width="' + (w || 1) + '" height="' + (h || 1) + '" fill="' + c + '"/>'; }
+    function rows(map, pal, ox, oy) { // map: array of strings, pal: char -> colour
+      var o = '';
+      for (var y = 0; y < map.length; y++) {
+        var x = 0, r = map[y];
+        while (x < r.length) {
+          var ch = r[x]; if (ch === '.' || !pal[ch]) { x++; continue; }
+          var e = x; while (e < r.length && r[e] === ch) e++;
+          o += px((ox || 0) + x, (oy || 0) + y, pal[ch], e - x, 1); x = e;
+        }
+      }
+      return o;
+    }
+    function set(name, v) { body.style.setProperty(name, v); }
+
+    /* ---------- string of lights (tile = 4 bulbs, 52x9 grid) ---------- */
+    var SPAN = 13, BULBS = [['#e0364c', '#7a1a2a', '#ff9aa6'], ['#f2c14e', '#7d6224', '#fff0b8'], ['#4fc16a', '#235c35', '#b6f0c3'], ['#f6efdc', '#7c7766', '#ffffff']];
+    function lights(phase) {
+      var o = '';
+      for (var k = 0; k < 4; k++) {
+        for (var i = 0; i < SPAN; i++) {
+          var d = (i - 6) / 6.2, y = Math.round(3 * (1 - d * d));
+          o += px(k * SPAN + i, y, '#3f8a52');
+        }
+        var lit = (k % 2) === phase, b = BULBS[k], c = lit ? b[0] : b[1], bx = k * SPAN + 5;
+        o += px(bx + 1, 4, '#9a8a55');
+        o += px(bx, 5, c, 3, 3) + px(bx + 1, 8, c);
+        if (lit) o += px(bx, 5, b[2]);
+      }
+      return svg(SPAN * 4, 9, 3, o);
+    }
+    set('--xm-lights-a', lights(0));
+    set('--xm-lights-b', lights(1));
+
+    /* ---------- santa hat on the menu title ---------- */
+    var R = '#c8283c', D = '#8e1a2c', W = '#f6efdc', w = '#cfc6ae';
+    set('--xm-hat', svg(12, 10, 2, rows([
+      '.......WW...',
+      '......WWWW..',
+      '.....RRWWW..',
+      '....RRRR....',
+      '...RRRRRR...',
+      '..RRRRRRRD..',
+      '..RRRRRRRRD.',
+      '.WWWWWWWWWWW',
+      '.WWWWWWWWWWW',
+      '.wwwwwwwwwww'], { R: R, D: D, W: W, w: w })));
+
+    /* ---------- snow drift on top of the menu card (tile 40x5 grid) ---------- */
+    var H = [3, 3, 4, 4, 5, 5, 4, 3, 3, 2, 3, 3, 4, 4, 4, 3, 2, 2, 3, 4, 5, 5, 4, 4, 3, 3, 2, 3, 3, 4, 4, 5, 4, 3, 3, 2, 2, 3, 3, 3], dr = '';
+    for (var x = 0; x < H.length; x++) {
+      dr += px(x, 0, '#fbf6ea') + (H[x] > 1 ? px(x, 1, '#eee7d3', 1, H[x] - 1) : '');
+      if (H[x] >= 4) dr += px(x, H[x] - 1, '#cfc8b2');
+    }
+    set('--xm-drift', svg(H.length, 5, 2, dr));
+
+    /* ---------- candy cane stripe (tile 8x4) ---------- */
+    var cn = '';
+    for (var cy = 0; cy < 4; cy++) for (var cx = 0; cx < 8; cx++) if (((cx + 8 - cy) % 8) < 4) cn += px(cx, cy, '#c8283c');
+    set('--xm-cane', svg(8, 4, 1, px(0, 0, '#f6efdc', 8, 4) + cn));
+
+    /* ---------- corner tree + presents (26x21 grid) ---------- */
+    var t = '', G = '#2f7a46', GD = '#1f5a33', GL = '#4aa05a', cols = 17, tiers = [[3, 4, 1], [7, 5, 3], [12, 6, 5]];
+    for (var ti = 0; ti < tiers.length; ti++) {
+      var y0 = tiers[ti][0], n = tiers[ti][1], wd0 = tiers[ti][2];
+      for (var r = 0; r < n; r++) {
+        var wd = wd0 + r * 2, x0 = 8 - (wd - 1) / 2;
+        t += px(x0, y0 + r, G, wd, 1) + px(x0, y0 + r, GL) + px(x0 + wd - 2, y0 + r, GD, 2, 1);
+        if (r === 0 && ti > 0) t += px(x0, y0 + r, W, wd, 1);
+        if (r === 1 && ti > 0) t += px(x0 + 1, y0 + r, W) + px(x0 + wd - 3, y0 + r, W);
+      }
+    }
+    t += px(7, 18, '#6b4423', 3, 3) + px(9, 18, '#4a2d17', 1, 3);
+    t += px(7, 0, '#f2c14e') + px(6, 1, '#f2c14e', 3, 1) + px(7, 2, '#f2c14e');
+    var orn = [[8, 5, R], [7, 9, '#f2c14e'], [11, 10, R], [5, 14, R], [9, 14, '#f2c14e'], [12, 16, W], [3, 16, '#f2c14e'], [8, 12, W]];
+    for (var oi = 0; oi < orn.length; oi++) t += px(orn[oi][0], orn[oi][1], orn[oi][2]);
+    t += rows(['RRRRRR', 'RRWWRR', 'WWWWWW', 'RRWWRR', 'RRWWRR', 'DDDDDD'], { R: R, D: D, W: W }, 17, 15);
+    t += rows(['.WW.', 'YYYY', 'YWWY', 'YYYY'], { Y: '#e0a63a', W: W }, 18, 11);
+    t += rows(['GGGG', 'GWWG', 'GGGG'], { G: '#3f8a52', W: W }, 23, 18);
+    set('--xm-tree', svg(27, 21, 4, t));
+
+    /* ---------- DOM ---------- */
+    var strip = document.createElement('div'); strip.id = 'xmas-lights'; strip.setAttribute('aria-hidden', 'true');
+    var tree = document.createElement('div'); tree.id = 'xmas-tree'; tree.setAttribute('aria-hidden', 'true');
+    var cv = document.createElement('canvas'); cv.id = 'xmas-snow'; cv.setAttribute('aria-hidden', 'true');
+    body.appendChild(strip); body.appendChild(tree); body.appendChild(cv);
+
+    /* ---------- pixel snow ---------- */
+    var reduce = false; try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+    var ctx = cv.getContext('2d'), flakes = [], W0 = 0, H0 = 0, timer = 0, last = 0, visible = false, ew = document.getElementById('ew-view');
+    function mk(init) {
+      var s = Math.random(), size = s < 0.62 ? 1 : s < 0.9 ? 2 : 3;
+      return { x: Math.random() * W0, y: init ? Math.random() * H0 : -4, s: size, v: 9 + size * 7 + Math.random() * 8, ph: Math.random() * 6.28, a: 0.55 + size * 0.12 };
+    }
+    function size() {
+      W0 = cv.width = Math.max(1, innerWidth); H0 = cv.height = Math.max(1, innerHeight);
+      var n = Math.max(24, Math.min(70, Math.round(W0 * H0 / 16000)));
+      flakes.length = 0; for (var i = 0; i < n; i++) flakes.push(mk(true));
+      draw();
+    }
+    function draw() {
+      ctx.clearRect(0, 0, W0, H0);
+      for (var i = 0; i < flakes.length; i++) {
+        var f = flakes[i]; ctx.globalAlpha = f.a; ctx.fillStyle = '#f6efdc';
+        ctx.fillRect(Math.round(f.x) | 0, Math.round(f.y) | 0, f.s, f.s);
+      }
+      ctx.globalAlpha = 1;
+    }
+    function step(now) {
+      timer = 0;
+      if (!visible || document.hidden) return;
+      var dt = Math.min(0.2, (now - last) / 1000); last = now;
+      for (var i = 0; i < flakes.length; i++) {
+        var f = flakes[i]; f.y += f.v * dt; f.ph += dt * 0.7; f.x += Math.sin(f.ph) * 6 * dt + 2 * dt;
+        if (f.y > H0 + 4) { flakes[i] = mk(false); flakes[i].y = -4; } else if (f.x > W0 + 4) f.x = -4;
+      }
+      draw();
+      timer = setTimeout(function () { requestAnimationFrame(step); }, 66); // ~15 fps
+    }
+    function ewOpen() { return !!(ew && ew.style.display === 'flex'); }
+    function sync() {
+      var inEw = ewOpen(), want = inEw || (body.classList.contains('menu-open') && !body.classList.contains('in-lobby'));
+      body.classList.toggle('xmas-ew', inEw);
+      if (want !== visible) {
+        visible = want; cv.style.display = want ? 'block' : 'none';
+        if (want) { draw(); if (!reduce && !timer && !document.hidden) { last = performance.now(); timer = setTimeout(function () { requestAnimationFrame(step); }, 0); } }
+      }
+    }
+    cv.style.display = 'none';
+    size();
+    addEventListener('resize', size);
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) { if (timer) { clearTimeout(timer); timer = 0; } }
+      else if (visible && !reduce && !timer) { last = performance.now(); timer = setTimeout(function () { requestAnimationFrame(step); }, 0); }
+    });
+    try { new MutationObserver(sync).observe(body, { attributes: true, attributeFilter: ['class'] }); if (ew) new MutationObserver(sync).observe(ew, { attributes: true, attributeFilter: ['style', 'class'] }); } catch (e) {}
+    setInterval(sync, 1000); sync();
+  }
+
+  if (document.body) boot(); else document.addEventListener('DOMContentLoaded', boot);
+})();
+
+</script>
 </body>
 </html>

@@ -8472,6 +8472,8 @@ async def on_startup(app):
 async def on_cleanup(app):
     try: await world_flush()
     except Exception: pass
+    try: _veh_state["dirty"] = True; await _veh_save()
+    except Exception: pass
     try: await chess_refund_all()
     except Exception: pass
     try: await flush_dirty_saves()
@@ -9859,7 +9861,7 @@ CAR_BURST = 12.0
 CAR_ENTER_RANGE = 5.5
 CAR_HIJACK_MS = 1500              # holding F next to somebody else's car for this long takes it
 CAR_HIJACK_MAX_SPEED = 6.0        # a car that is flying along cannot be hijacked
-CAR_MAX = 300
+CAR_MAX = 1000
 JET_CRASH_RADIUS = 4.0                # a crash blows away the blocks within this (plus a quarter of the wing span) of the wreck
 ROCKET_PROTECT = 0.0              # rockets break blocks everywhere; set this to a number of blocks to protect that radius around the spawn centre again
 WORLD_MAX_HSPEED = 10.0           # sprinting is 7 b/s; the margin covers lag spikes
@@ -9934,6 +9936,7 @@ async def world_load():
                 if isinstance(s, dict) and isinstance(s.get("id"), int) and isinstance(s.get("text"), str): world_signs[s["id"]] = s
             world_sign_next[0] = max([0] + list(world_signs)) + 1
         except Exception as e: print(f"signs not loaded: {e}")
+        await _veh_load()
         world_loaded = True
 
 def _world_absorb(raw, rx, rz, size):
@@ -10089,10 +10092,12 @@ async def _w_teleport(p, x, y, z):
     p["grap"] = None; p["grap_grace"] = 0.0
     if p.get("drone"): await _w_drone_end(p, False)
     if p.get("heli"):
-        p["heli"] = None
+        hh = p["heli"]; p["heli"] = None
+        if _w_heli_landed(hh["x"], round(hh["y"]), hh["z"]): await _veh_park("heli", hh["m"], p["name"].lower(), p["name"], hh["x"], round(hh["y"]), hh["z"], hh["yaw"])
         await _w_send(p, {"t": "hend", "crash": False, "m": "", "x": x, "y": y, "z": z}); await _w_broadcast({"t": "hr", "id": p["id"], "on": False}, exclude=p["id"])
     if p.get("jet"):
-        p["jet"] = None
+        jj = p["jet"]; p["jet"] = None
+        if _w_heli_landed(jj["x"], round(jj["y"]), jj["z"]): await _veh_park("jet", jj["m"], p["name"].lower(), p["name"], jj["x"], round(jj["y"]), jj["z"], jj["yaw"])
         await _w_send(p, {"t": "jend", "crash": False, "m": "", "x": x, "y": y, "z": z}); await _w_broadcast({"t": "jr", "id": p["id"], "on": False}, exclude=p["id"])
     if p.get("car"): await _w_car_exit(p)
     if p.get("ride"): await _w_car_unride(p, True)
@@ -10295,7 +10300,7 @@ def _inv_take(ul, kind, mid):          # one copy is lost (crashed, totaled)
     if n <= 0: d.pop(mid, None)
     else: d[mid] = n
 def _inv_kind(name, kind, table): return {k: _inv_count(name.lower(), kind, k) for k in table if _inv_count(name.lower(), kind, k) > 0}     # model -> how many you own
-def _inv_heli(name): return _inv_kind(name, "heli", HELIS)
+def _inv_heli(name): return _veh_counts(name.lower())["heli"]
 
 async def _inv_save():
     global _inv_dirty, _inv_handle
@@ -10312,9 +10317,9 @@ def _inv_touch():
     _inv_dirty = True
     if _inv_handle is None: _inv_handle = asyncio.get_event_loop().call_later(15, lambda: asyncio.ensure_future(_inv_save()))
 
-def _inv_car(name): return _inv_kind(name, "car", CARS)
+def _inv_car(name): return _veh_counts(name.lower())["car"]
 
-def _inv_jet(name): return _inv_kind(name, "jet", JETS)
+def _inv_jet(name): return _veh_counts(name.lower())["jet"]
 GRAPPLE_PRICE = 4000
 def _inv_grapple(name): return bool((world_inv.get(name.lower()) or {}).get("grapple"))
 SLOT_COUNT = 9
@@ -10324,10 +10329,7 @@ def _inv_slots(name):
     return [_slot_clean(s) for s in (list(raw) if isinstance(raw, list) else [])[:SLOT_COUNT]] + [""] * max(0, SLOT_COUNT - len(raw if isinstance(raw, list) else []))
 def _slot_clean(s):
     if not isinstance(s, str): return ""
-    if s in ("rocket", "drone", "grapple", "heli", "jet", "car"): return s
-    k, _, m = s.partition(":")
-    if (k == "heli" and m in HELIS) or (k == "jet" and m in JETS) or (k == "car" and m in CARS): return s
-    return ""
+    return s if s in ("rocket", "drone", "grapple") else ""                  # vehicles are in the world, not on the hotbar
 
 async def _w_send_inv(p):
     await _w_send(p, {"t": "inv", "rockets": _inv_rockets(p["name"]), "armed": bool(p.get("armed")), "price": ROCKET_PRICE, "per": ROCKETS_PER_LAUNCHER, "max": ROCKET_MAX_HELD,
@@ -10486,8 +10488,7 @@ async def _w_jet_end(p, crashed, at=None):
     p["jet_ready"] = now + JET_COOLDOWN
     px, py, pz = (at if at else (j["x"], j["y"], j["z"]))
     if crashed:
-        _inv_take(p["name"].lower(), "jet", j["m"]); _inv_touch(); await _inv_save()
-        spot = _w_find_spot(px, py, pz) or _w_pick_spawn()
+        spot = _w_find_spot(px, py, pz) or _w_pick_spawn()                                  # destroyed: gone for good
         await _w_teleport(p, spot[0], spot[1], spot[2])
         if "vx" in j: vel = [j["vx"], j["vy"], j["vz"]]
         else:
@@ -10498,6 +10499,8 @@ async def _w_jet_end(p, crashed, at=None):
         spec = JETS[j["m"]]
         await _w_explode((int(math.floor(px)), int(math.floor(py + 1)), int(math.floor(pz))), px, py + 1, pz, radius=JET_CRASH_RADIUS + spec[5] * 0.25, scale=1.6)
     else:
+        await _veh_park("jet", j["m"], p["name"].lower(), p["name"], px, py, pz, j["yaw"])
+        px, py, pz = _veh_exit_spot(px, py, pz, j["yaw"], JETS[j["m"]][5] / 2.0 + 2.5)
         p["x"], p["y"], p["z"] = px, py, pz
         p["low"] = py; p["gt"] = now; p["hb"] = 6.0; p["last_t"] = now; p["q"] = (int(px * 16), int(py * 16), int(pz * 16)); p["ver"] += 1
     await _w_send(p, {"t": "jend", "crash": bool(crashed), "m": j["m"], "x": p["x"], "y": p["y"], "z": p["z"]})
@@ -10571,6 +10574,7 @@ async def _w_car_exit(p, forced=False, why=None):
     if not car or car.get("driver") != p["id"]: return
     car["driver"] = None; car["v"] = 0.0; car["flags"] &= ~5; car["ver"] += 1
     if car.get("pass"): await _w_car_riders_out(car, "The driver got out.")
+    _veh_touch()
     fx, fz, rx, rz = _w_car_dir(car["yaw"])
     spec = CARS[car["m"]]
     spot = None
@@ -10584,27 +10588,6 @@ async def _w_car_exit(p, forced=False, why=None):
     p["low"] = spot[1]; p["gt"] = now; p["hb"] = 6.0; p["last_t"] = now; p["q"] = (int(spot[0] * 16), int(spot[1] * 16), int(spot[2] * 16)); p["ver"] += 1
     await _w_send(p, {"t": "cend", "id": car["id"], "x": spot[0], "y": spot[1], "z": spot[2], "forced": bool(forced), "why": why or ""})
     await _w_send_inv(p)
-
-def _w_car_wear_list(ul, mid):
-    """The damaged copies of this model waiting in the garage (each a dict of dmg / dents / lost). Older saves kept a single one."""
-    wear = world_inv.setdefault(ul, {}).setdefault("cwear", {}); v = wear.get(mid)
-    if isinstance(v, dict): v = [v]
-    if not isinstance(v, list): v = []
-    v = [w for w in v if isinstance(w, dict)][:INV_MAX_COPIES]
-    wear[mid] = v; return v
-
-def _w_car_wear_store(car):
-    if car["dmg"] > 0.5 or any(car["dents"]) or car.get("lost", 0):
-        _w_car_wear_list(car["owner"], car["m"]).append({"dmg": round(car["dmg"], 1), "dents": [round(c, 2) for c in car["dents"]], "lost": int(car.get("lost", 0))})
-        _inv_touch()
-
-async def _w_car_stow(me, car):
-    """Put the player's own car back in their inventory: it leaves the world, but keeps its damage until they bring it out again."""
-    _w_car_wear_store(car)
-    _w_car_remove(car)
-    await _w_broadcast({"t": "cgone", "id": car["id"]})
-    await _w_send_inv(me)
-    await _w_sys(me, f"Your {CARS[car['m']][0]} is back in your inventory. Press 5 to bring it out again.")
 
 async def _w_car_enter(p, car):
     now = time.monotonic()
@@ -10625,7 +10608,7 @@ async def _w_car_total(car, pt):
     owner = car["owner"]; mid = car["m"]
     if car.get("pass"): await _w_car_riders_out(car, "The car was totaled.")
     _w_car_remove(car)
-    _inv_take(owner, "car", mid); _inv_touch(); await _inv_save()                       # one copy is gone; any others (and their damage) stay
+    _veh_touch()                                                                        # the wreck is gone for good
     if drv:
         drv["car"] = None
         spot = _w_find_spot(px, py, pz) or (px, py, pz)
@@ -10649,7 +10632,7 @@ async def _w_car_hurt(car, dmg, dirx, dirz, pt=None):
     along, side = dirx * fx + dirz * fz, dirx * rx + dirz * rz
     if abs(along) >= abs(side): car["dents"][0 if along > 0 else 1] = min(1.0, car["dents"][0 if along > 0 else 1] + dmg / 70.0)        # moving forward into something dents the front
     else: car["dents"][3 if side > 0 else 2] = min(1.0, car["dents"][3 if side > 0 else 2] + dmg / 80.0)
-    car["dmg"] += dmg; car["ver"] += 1
+    car["dmg"] += dmg; car["ver"] += 1; _veh_touch()
     side = ("front" if along > 0 else "back") if abs(along) >= abs(side) else ("right" if side > 0 else "left")
     if car["dmg"] >= 100.0:
         await _w_car_total(car, pt or (car["x"], car["y"], car["z"])); return True
@@ -10718,7 +10701,7 @@ async def _w_car_clash(p, car):
     if spd >= CAR_RUNOVER_SPEED:
         now = time.monotonic()
         for v in list(world_players.values()):
-            if v is p or v.get("car") or v.get("heli") or v.get("jet") or v.get("drone") or now < v.get("protect", 0.0) or abs(v["y"] - car["y"]) > 1.8: continue
+            if v is p or v.get("car") or v.get("ride") or v.get("heli") or v.get("jet") or v.get("drone") or now < v.get("protect", 0.0) or abs(v["y"] - car["y"]) > 1.8: continue
             if (v["x"] - car["x"]) ** 2 + (v["z"] - car["z"]) ** 2 > 36.0: continue
             if not any(math.hypot(v["x"] - c[0], v["z"] - c[1]) < c[2] + 0.45 for c in mine): continue
             v["protect"] = now + DRONE_PROTECT
@@ -10728,48 +10711,188 @@ async def _w_car_clash(p, car):
             await _w_sys(p, f"You ran {v['name']} over.")
             await _w_broadcast({"t": "sys", "text": f"{v['name']} was run over by {p['name']}."}, exclude=v["id"])
 
-async def _w_car_summon(me, mid):
-    """Bring the player's car of this model out next to them (or back from where it was parked) and get in."""
-    ul = me["name"].lower()
-    if mid not in CARS: return
-    if not _inv_car(me["name"]).get(mid):
-        await _w_sys(me, f"You do not own a {CARS[mid][0]}. Buy one in the shop (B)."); return
-    if (me.get("car") or me.get("ride")) or me.get("heli") or me.get("jet") or me.get("drone"): return
-    now = time.monotonic()
-    if now < me.get("car_ready", 0.0): await _w_sys(me, "Give the garage a second."); return
-    old = world_cars.get(world_owner_car.get(ul))
-    if old and old.get("driver") is not None:
-        await _w_sys(me, "Your car is being driven by somebody else right now."); return
-    spec = CARS[mid]
-    a = me["yaw"] / 256.0 * 2 * math.pi
-    spot = None
-    for dist in (4.5, 6.5, 9.0, 12.0):
-        sx, sz = me["x"] - math.sin(a) * dist, me["z"] - math.cos(a) * dist
-        g = _w_car_ground(sx, me["y"], sz, 6)
-        if g is not None and abs(g - me["y"]) < 2.0 and _w_car_clear(sx, g + 0.03, sz, me["yaw"], spec): spot = (sx, g + 0.03, sz); break
-    if spot is None:
-        await _w_sys(me, f"No room for a {spec[0]} here. Find some open ground."); return
+# ---- Vehicles are things in the world. Buying one puts it down in front of you, and it stays where it is left (it is saved, so it survives a restart) until it is destroyed.
+MAX_VEHICLES = 8                       # per player, cars and aircraft together
+world_parked = {}                      # id -> a parked helicopter or jet: {"id", "k": "heli" | "jet", "m", "own" (lower case), "by" (display name), "x", "y", "z", "yaw"}
+world_parked_next = [1]
+_veh_state = {"dirty": False, "handle": None}
+
+def _veh_touch():
+    """Something about the vehicles changed: save it soon."""
+    _veh_state["dirty"] = True
+    if _veh_state["handle"] is None:
+        try: _veh_state["handle"] = asyncio.get_event_loop().call_later(6, lambda: asyncio.ensure_future(_veh_save()))
+        except RuntimeError: pass
+
+async def _veh_save():
+    _veh_state["handle"] = None
+    if not _veh_state["dirty"]: return
+    _veh_state["dirty"] = False
+    doc = {"cars": [{k: c[k] for k in ("id", "owner", "m", "x", "y", "z", "yaw", "dmg", "dents", "lost")} for c in world_cars.values()],
+           "parked": [dict(v) for v in world_parked.values()], "next": [world_car_next, world_parked_next[0]]}
+    try: await db_save("store", "world_vehicles", doc)
+    except Exception as e:
+        print(f"vehicles not saved: {e}", flush=True); _veh_state["dirty"] = True
+
+async def _veh_load():
     global world_car_next
-    if old and old["m"] != mid: _w_car_wear_store(old); _w_car_remove(old); old = None
-    if old:
-        car = old; car["x"], car["y"], car["z"], car["yaw"] = spot[0], spot[1], spot[2], me["yaw"]
-    else:
-        if len(world_cars) >= CAR_MAX:
-            for cid in [c for c, v in world_cars.items() if v.get("driver") is None][:20]: _w_car_remove(world_cars[cid])
-        cid = world_car_next; world_car_next = world_car_next % 60000 + 1
-        car = {"id": cid, "owner": ul, "m": mid, "x": spot[0], "y": spot[1], "z": spot[2], "yaw": me["yaw"], "steer": 0, "flags": 0, "dmg": 0.0, "dents": [0.0, 0.0, 0.0, 0.0], "lost": 0, "vx": 0.0, "vy": 0.0, "vz": 0.0,
-               "driver": None, "ver": 1, "t": now, "hb": CAR_BURST, "v": 0.0, "hit_t": 0.0}
-        world_cars[cid] = car; world_owner_car[ul] = cid
-        wl = _w_car_wear_list(ul, mid); out_n = 0
-        fresh = _inv_count(ul, "car", mid) - len(wl)                           # copies that have no damage
-        w = None
-        if wl and fresh <= 0: w = min(wl, key=lambda q: q.get("dmg", 0.0)); wl.remove(w)       # only damaged ones left: the least damaged comes out
-        if isinstance(w, dict):
-            try:
-                car["dmg"] = min(99.0, max(0.0, float(w.get("dmg", 0.0)))); car["dents"] = [min(1.0, max(0.0, float(c))) for c in (list(w.get("dents") or [0, 0, 0, 0]) + [0, 0, 0, 0])[:4]]; car["lost"] = int(w.get("lost", 0)) & 0xFFF
-            except (TypeError, ValueError): pass
-    car["ver"] += 1
-    await _w_car_enter(me, car)
+    try:
+        doc = await db_load("store", "world_vehicles") or {}
+        for c in doc.get("cars", []):
+            if isinstance(c, dict) and c.get("m") in CARS and isinstance(c.get("id"), int) and isinstance(c.get("owner"), str):
+                _veh_make_car(c["owner"], c["m"], float(c["x"]), float(c["y"]), float(c["z"]), int(c["yaw"]) & 255, float(c.get("dmg", 0.0)), c.get("dents"), int(c.get("lost", 0)) & 0xFFF, cid=c["id"])
+        for v in doc.get("parked", []):
+            table = HELIS if isinstance(v, dict) and v.get("k") == "heli" else JETS
+            if isinstance(v, dict) and v.get("m") in table and isinstance(v.get("id"), int):
+                world_parked[v["id"]] = {"id": v["id"], "k": v["k"], "m": v["m"], "own": str(v.get("own", "")), "by": str(v.get("by", ""))[:30], "x": float(v["x"]), "y": float(v["y"]), "z": float(v["z"]), "yaw": int(v.get("yaw", 0)) & 255}
+        nx = doc.get("next") or [1, 1]
+        world_car_next = max([int(nx[0])] + [c + 1 for c in world_cars]) % 60000 or 1
+        world_parked_next[0] = max([int(nx[1])] + [i + 1 for i in world_parked]) % 60000 or 1
+        print(f"[vehicles] {len(world_cars)} cars and {len(world_parked)} aircraft loaded", flush=True)
+    except Exception as e: print(f"vehicles not loaded: {e}", flush=True)
+
+def _veh_make_car(ul, mid, x, y, z, yawb, dmg=0.0, dents=None, lost=0, cid=None):
+    global world_car_next
+    if cid is None:
+        cid = world_car_next
+        for _ in range(60001):
+            if cid not in world_cars: break
+            cid = cid % 60000 + 1
+        world_car_next = cid % 60000 + 1
+    d4 = [min(1.0, max(0.0, float(q))) for q in (list(dents or []) + [0.0, 0.0, 0.0, 0.0])[:4]]
+    car = {"id": cid, "owner": ul, "m": mid, "x": x, "y": y, "z": z, "yaw": yawb, "steer": 0, "flags": 0, "dmg": min(99.0, max(0.0, float(dmg))), "dents": d4, "lost": int(lost), "vx": 0.0, "vy": 0.0, "vz": 0.0,
+           "driver": None, "ver": 1, "t": time.monotonic(), "hb": CAR_BURST, "v": 0.0, "hit_t": 0.0}
+    world_cars[cid] = car; world_owner_car[ul] = cid
+    return car
+
+def _veh_pub(v): return {"id": v["id"], "k": v["k"], "m": v["m"], "by": v["by"], "x": v["x"], "y": v["y"], "z": v["z"], "yaw": v["yaw"]}
+
+async def _veh_park(kind, mid, ul, by, x, y, z, yawb):
+    vid = world_parked_next[0]
+    for _ in range(60001):
+        if vid not in world_parked: break
+        vid = vid % 60000 + 1
+    world_parked_next[0] = vid % 60000 + 1
+    v = world_parked[vid] = {"id": vid, "k": kind, "m": mid, "own": ul, "by": by, "x": round(float(x), 2), "y": round(float(y), 2), "z": round(float(z), 2), "yaw": int(yawb) & 255}
+    _veh_touch()
+    await _w_broadcast(dict(_veh_pub(v), t="pk"))
+    return v
+
+async def _veh_unpark(vid):
+    v = world_parked.pop(vid, None)
+    if v: _veh_touch(); await _w_broadcast({"t": "pgone", "id": vid})
+    return v
+
+def _veh_counts(ul):
+    """What a player owns: model -> how many, for cars, helicopters and jets (parked, parked as cars, or flying right now)."""
+    out = {"car": {}, "heli": {}, "jet": {}}
+    for c in world_cars.values():
+        if c["owner"] == ul: out["car"][c["m"]] = out["car"].get(c["m"], 0) + 1
+    for v in world_parked.values():
+        if v["own"] == ul: out[v["k"]][v["m"]] = out[v["k"]].get(v["m"], 0) + 1
+    for q in world_players.values():
+        if q["name"].lower() == ul:
+            for k in ("heli", "jet"):
+                if q.get(k): out[k][q[k]["m"]] = out[k].get(q[k]["m"], 0) + 1
+    return out
+def _veh_total(ul): return sum(sum(d.values()) for d in _veh_counts(ul).values())
+
+def _veh_spot_free(x, z, r):
+    for c in world_cars.values():
+        if (c["x"] - x) ** 2 + (c["z"] - z) ** 2 < r * r: return False
+    for v in world_parked.values():
+        if (v["x"] - x) ** 2 + (v["z"] - z) ** 2 < r * r: return False
+    return True
+
+def _veh_footprint_clear(x, y, z, yawb, length, width, height):
+    a = yawb / 256.0 * 2 * math.pi
+    fx, fz, rx, rz = -math.sin(a), -math.cos(a), math.cos(a), -math.sin(a)
+    y0, y1 = int(math.floor(y + 0.05)), int(math.floor(y + height + 0.5))
+    for s in range(-int(length / 2) - 1, int(length / 2) + 2):
+        for w in range(-int(width / 2) - 1, int(width / 2) + 2):
+            bx, bz = int(math.floor(x + fx * s + rx * w)), int(math.floor(z + fz * s + rz * w))
+            if not world_in_bounds(bx, bz): return False
+            for by in range(y0, y1 + 1):
+                if world_get(bx, by, bz): return False
+    return True
+
+def _veh_dims(kind, spec):
+    """length, width, height and how much room to leave between two parked vehicles."""
+    if kind == "car": return spec[3], spec[4], spec[5], 6.0
+    if kind == "jet": return spec[4], spec[5], spec[6], max(spec[4], spec[5]) + 3.0
+    return spec[4] * 2.0 + 1.0, spec[5] * 2.0 + 1.0, spec[6] + 1.0, spec[5] * 2.0 + 4.0
+
+VEH_ANGLES = (0.0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, 3.14)               # straight ahead first, then fanning out round the player
+def _veh_find_spot(me, kind, spec, angles=VEH_ANGLES):
+    """Open flat ground in front of the player where this vehicle fits and nothing else is parked. Returns (x, y, z, yaw byte) or None."""
+    ln, wd, ht, gap = _veh_dims(kind, spec)
+    base = me["yaw"] / 256.0 * 2 * math.pi
+    for ao in angles:
+        a = base + ao; yb = int(me["yaw"]) & 255                              # it always faces the way the buyer does
+        for dist in (ln / 2 + 3.0, ln / 2 + 6.0, ln / 2 + 10.0, ln / 2 + 16.0, ln / 2 + 24.0, ln / 2 + 34.0):
+            sx, sz = me["x"] - math.sin(a) * dist, me["z"] - math.cos(a) * dist
+            g = _w_car_ground(sx, me["y"], sz, 6)
+            if g is None or abs(g - me["y"]) > 2.0: continue
+            if _veh_spot_free(sx, sz, gap) and _veh_footprint_clear(sx, g + 0.03, sz, yb, ln, wd, ht):
+                return (sx, (g + 0.03) if kind == "car" else float(round(g)), sz, yb)
+    return None
+
+def _veh_exit_spot(x, y, z, yawb, d):
+    a = yawb / 256.0 * 2 * math.pi
+    for side in (1.0, -1.0):
+        spot = _w_find_spot(x + math.cos(a) * side * d, y, z - math.sin(a) * side * d)
+        if spot: return spot
+    return _w_find_spot(x, y, z) or (x, y, z)
+
+async def _veh_buy(me, kind, mid):
+    """Buy a vehicle: it is put down in front of you, parked, ready to get into."""
+    table = CARS if kind == "car" else JETS if kind == "jet" else HELIS
+    spec = table[mid]; ul = me["name"].lower()
+    if (me.get("car") or me.get("ride")) or me.get("heli") or me.get("jet") or me.get("drone"):
+        return await _w_sys(me, "Get out of your vehicle first: the new one is put down next to you.")
+    if _veh_total(ul) >= MAX_VEHICLES: return await _w_sys(me, f"You already have {MAX_VEHICLES} vehicles, the most you can own. Crash one first.")
+    if kind == "car" and len(world_cars) >= CAR_MAX: return await _w_sys(me, "The world is full of cars right now. Try again later.")
+    spot = _veh_find_spot(me, kind, spec)
+    if spot is None: return await _w_sys(me, f"No room for a {spec[0]} here. Find some open ground (a car needs a few blocks, a helicopter its rotor span, a jet its wings).")
+    if not spend_pb(me["name"], spec[1]): return await _w_sys(me, f"A {spec[0]} costs {spec[1]:,} PlaceBux.")
+    x, y, z, yb = spot                                                          # no await between paying and receiving
+    if kind == "car": _veh_make_car(ul, mid, x, y, z, yb); _veh_touch()
+    else: await _veh_park(kind, mid, ul, me["name"], x, y, z, yb)
+    await save_place_bucks(); await push_pb_update(me["name"]); await _w_send_inv(me)
+    await _w_sys(me, f"Bought a {spec[0]}. It is parked just in front of you: walk up to it and press F to " + ("get in." if kind == "car" else "fly it.") + " It stays where you leave it until it is destroyed.")
+
+async def _veh_migrate(me):
+    """People who bought vehicles when they lived in an inventory get them put down around them, once."""
+    ul = me["name"].lower(); inv = world_inv.get(ul)
+    if not inv: return
+    placed = 0; angles = VEH_ANGLES
+    for kind, table in (("car", CARS), ("jet", JETS), ("heli", HELIS)):
+        legacy = inv.get(kind)
+        if not isinstance(legacy, dict) or not legacy: continue
+        wear = {}
+        if kind == "car" and isinstance(inv.get("cwear"), dict):
+            for m, l in inv["cwear"].items():
+                l = [l] if isinstance(l, dict) else l
+                if isinstance(l, list): wear[m] = [w for w in l if isinstance(w, dict)]
+        for mid in list(legacy):
+            if mid not in table: legacy.pop(mid, None); continue
+            for _ in range(_inv_count(ul, kind, mid)):
+                if _veh_total(ul) >= MAX_VEHICLES: break
+                spot = _veh_find_spot(me, kind, table[mid], angles)
+                if spot is None: break
+                x, y, z, yb = spot
+                if kind == "car":
+                    w = (wear.get(mid) or [None]).pop(0) if wear.get(mid) else None
+                    _veh_make_car(ul, mid, x, y, z, yb, (w or {}).get("dmg", 0.0), (w or {}).get("dents"), (w or {}).get("lost", 0))
+                else: await _veh_park(kind, mid, ul, me["name"], x, y, z, yb)
+                _inv_take(ul, kind, mid); placed += 1
+        if not inv.get(kind): inv.pop(kind, None)
+        if kind == "car": inv["cwear"] = wear if any(wear.values()) else {}
+        if kind == "car" and not inv.get("cwear"): inv.pop("cwear", None)
+    if placed:
+        _inv_touch(); _veh_touch()
+        await _w_send_inv(me)
+        await _w_sys(me, f"Vehicles are not kept in an inventory any more. Your {placed} vehicle{'s are' if placed != 1 else ' is'} parked around you now, and stay where they are until destroyed.")
 
 CAR_SEATS = {"yaris": 4, "civic": 4, "f150": 5, "c5": 2, "m3": 4, "911": 4, "cls63": 4, "aventador": 2}     # seats in each model, the driver's included
 SEAT_SPOTS = [(0.55, 0.0), (-0.55, -1.0), (0.55, -1.0), (0.0, -1.0)]                                       # where each passenger's picture sits in the car (right, forward)
@@ -11014,13 +11137,14 @@ async def _w_heli_end(p, crashed, wreck_at=None):
     p["heli_ready"] = now + HELI_COOLDOWN
     px, py, pz = (wreck_at if wreck_at else (h["x"], h["y"], h["z"]))
     if crashed:
-        _inv_take(p["name"].lower(), "heli", h["m"]); _inv_touch(); await _inv_save()      # destroyed: one copy is gone from the inventory
-        spot = _w_find_spot(px, py, pz) or _w_pick_spawn()
+        spot = _w_find_spot(px, py, pz) or _w_pick_spawn()                                  # destroyed: gone for good
         await _w_teleport(p, spot[0], spot[1], spot[2])
         await _w_broadcast({"t": "hx", "id": p["id"], "m": h["m"], "x": round(px, 2), "y": round(py, 2), "z": round(pz, 2)}, near=(int(px), int(pz)))
         spec = HELIS[h["m"]]
         await _w_explode((int(math.floor(px)), int(math.floor(py + 1)), int(math.floor(pz))), px, py + 1, pz, radius=HELI_CRASH_RADIUS + spec[5] * 0.25, scale=1.0)
     else:
+        await _veh_park("heli", h["m"], p["name"].lower(), p["name"], px, py, pz, h["yaw"])
+        px, py, pz = _veh_exit_spot(px, py, pz, h["yaw"], 4.0)
         p["x"], p["y"], p["z"] = px, py, pz
         p["low"] = py; p["gt"] = now; p["hb"] = 6.0; p["last_t"] = now; p["q"] = (int(px * 16), int(py * 16), int(pz * 16)); p["ver"] += 1
     await _w_send(p, {"t": "hend", "crash": bool(crashed), "m": h["m"], "x": p["x"], "y": p["y"], "z": p["z"]})
@@ -11305,7 +11429,10 @@ async def world_ws_handler(request):
                 await _w_sys(me, "Welcome to EzWorld! This is a shared 3D world where everyone builds together. Left click breaks a block, right click places one, and you can use all the colors from the 2D canvas. Press W twice quickly to sprint. Type /help to see the chat commands (/unstuck if you ever get stuck). The world is 2000 by 2000 blocks, so /goto is handy for getting around. Anyone can change anything, so build nicely.")
                 await _w_send_inv(me)
                 if world_signs: await ws.send_json({"t": "signs", "list": [_w_sign_public(s) for s in world_signs.values()]})
+                if world_parked: await ws.send_json({"t": "pks", "list": [_veh_pub(v) for v in world_parked.values()]})
                 await _w_broadcast({"t": "join", "id": pid, "name": name, "x": sx, "y": fy, "z": sz}, exclude=pid)
+                try: await _veh_migrate(me)
+                except Exception as e: print(f"vehicle migration failed: {e}", flush=True)
                 await _w_broadcast({"t": "online", "total": _global_online_total(), "here": len(world_players)})
                 discord_forward_event("world", name, "joined", "EzWorld")
                 if world_tick_task is None: world_tick_task = asyncio.ensure_future(world_tick())
@@ -11380,37 +11507,9 @@ async def world_ws_handler(request):
                     await save_place_bucks(); await push_pb_update(me["name"])
                     _inv_touch(); await _inv_save(); await _w_send_inv(me)
                     await _w_sys(me, f"Drone speed level {lvl + 1}: top speed is now {round(45 * _drone_mult(lvl + 1) * 3.6)} km/h." + (" It takes effect on your next flight." if me.get("drone") else "")); continue
-                if item in CARS:
-                    spec = CARS[item]
-                    if _inv_count(ul, "car", item) >= INV_MAX_COPIES:
-                        await _w_sys(me, f"You already own {INV_MAX_COPIES} of the {spec[0]}, the most you can carry."); continue
-                    if not spend_pb(me["name"], spec[1]):
-                        await _w_sys(me, f"A {spec[0]} costs {spec[1]:,} PlaceBux."); continue
-                    _inv_give(ul, "car", item)                                  # no await between paying and receiving
-                    await save_place_bucks(); await push_pb_update(me["name"])
-                    _inv_touch(); await _inv_save(); await _w_send_inv(me)
-                    await _w_sys(me, f"Bought a {spec[0]}. Press 5 to bring it out. Careful: when it is totaled it is gone."); continue
-                if item in JETS:
-                    spec = JETS[item]
-                    if _inv_count(ul, "jet", item) >= INV_MAX_COPIES:
-                        await _w_sys(me, f"You already own {INV_MAX_COPIES} of the {spec[0]}, the most you can carry."); continue
-                    if not spend_pb(me["name"], spec[1]):
-                        await _w_sys(me, f"A {spec[0]} costs {spec[1]:,} PlaceBux."); continue
-                    _inv_give(ul, "jet", item)                                  # no await between paying and receiving
-                    await save_place_bucks(); await push_pb_update(me["name"])
-                    _inv_touch(); await _inv_save(); await _w_send_inv(me)
-                    await _w_sys(me, f"Bought a {spec[0]}. Press 4 to get in; it needs {JET_RUNWAY} blocks of open ground to take off."); continue
-                if item in HELIS:
-                    mid = item
-                    spec = HELIS[mid]
-                    if _inv_count(ul, "heli", mid) >= INV_MAX_COPIES:
-                        await _w_sys(me, f"You already own {INV_MAX_COPIES} of the {spec[0]}, the most you can carry."); continue
-                    if not spend_pb(me["name"], spec[1]):
-                        await _w_sys(me, f"A {spec[0]} costs {spec[1]:,} PlaceBux."); continue
-                    _inv_give(ul, "heli", mid)                                  # no await between paying and receiving
-                    await save_place_bucks(); await push_pb_update(me["name"])
-                    _inv_touch(); await _inv_save(); await _w_send_inv(me)
-                    await _w_sys(me, f"Bought a {spec[0]}. Press 3 to start flying it."); continue
+                if item in CARS: await _veh_buy(me, "car", item); continue
+                if item in JETS: await _veh_buy(me, "jet", item); continue
+                if item in HELIS: await _veh_buy(me, "heli", item); continue
                 if item == "grapple":
                     if _inv_grapple(me["name"]):
                         await _w_sys(me, "You already own a grappling hook."); continue
@@ -11493,9 +11592,7 @@ async def world_ws_handler(request):
                     await _w_drone_end(me, False)
             elif t == "car":
                 act = data.get("a")
-                if act == "summon":
-                    await _w_car_summon(me, data.get("m"))
-                elif act == "enter":
+                if act == "enter":
                     cid = data.get("id")
                     if isinstance(cid, int) and not isinstance(cid, bool) and cid in world_cars:
                         await _w_car_try_enter(me, world_cars[cid], bool(data.get("confirm")))
@@ -11503,20 +11600,17 @@ async def world_ws_handler(request):
                     cid = data.get("id")
                     if isinstance(cid, int) and not isinstance(cid, bool) and cid in world_cars:
                         await _w_car_ride(me, world_cars[cid])
-                elif act in ("exit", "stow") and me.get("ride"):
+                elif act == "exit" and me.get("ride"):
                     rc = world_cars.get(me["ride"])
                     if rc and rc.get("v", 0.0) > 6.0 and time.monotonic() - rc["t"] < 0.4:
                         await _w_sys(me, "Wait until the car slows down."); continue
                     await _w_car_unride(me)
-                elif act in ("exit", "stow"):
+                elif act == "exit":
                     car = _w_car_by_driver(me)
                     if not car: continue
                     if car.get("v", 0.0) > 6.0 and time.monotonic() - car["t"] < 0.4:
-                        await _w_sys(me, "Slow down before you stop." if act == "stow" else "Slow down before you get out."); await _w_send(me, {"t": "cno"}); continue
-                    if act == "stow" and car["owner"] != me["name"].lower():
-                        await _w_sys(me, "That is not your car, so it cannot go in your inventory. Press F to get out."); await _w_send(me, {"t": "cno"}); continue
+                        await _w_sys(me, "Slow down before you get out."); await _w_send(me, {"t": "cno"}); continue
                     await _w_car_exit(me)
-                    if act == "stow": await _w_car_stow(me, car)
             elif t == "ccrash":
                 car = _w_car_by_driver(me)
                 if not car: continue
@@ -11527,6 +11621,19 @@ async def world_ws_handler(request):
                 if not any(world_get(fx + a, fy + b, fz + c) for b in range(0, 3) for a in range(-3, 4) for c in range(-3, 4)): continue
                 ln = math.hypot(ddx, ddz) or 1.0
                 await _w_car_hurt(car, (v - CAR_CRASH_MIN) * CAR_DMG_PER_SPEED + 2.0, ddx / ln, ddz / ln)
+            elif t == "ccar":
+                car = _w_car_by_driver(me)
+                if not car: continue
+                cid, cv = data.get("id"), data.get("v")
+                if not (isinstance(cid, int) and not isinstance(cid, bool) and isinstance(cv, (int, float)) and not isinstance(cv, bool) and math.isfinite(cv)): continue
+                oc = world_cars.get(cid)
+                if not oc or oc is car or (oc["x"] - car["x"]) ** 2 + (oc["z"] - car["z"]) ** 2 > 49.0 or abs(oc["y"] - car["y"]) > 2.5: continue
+                cv = min(float(cv), CARS[car["m"]][2] * 1.5)
+                if cv < 3.0: continue
+                cdx, cdz = oc["x"] - car["x"], oc["z"] - car["z"]; cl = math.hypot(cdx, cdz) or 1.0
+                cdmg = max(3.0, (cv - 4.0) * CAR_DMG_PER_SPEED)
+                await _w_car_hurt(oc, cdmg, cdx / cl, cdz / cl)
+                await _w_car_hurt(car, cdmg * 0.8, cdx / cl, cdz / cl)
             elif t == "horn":
                 car = _w_car_by_driver(me)
                 if car and check_rate_limit(me["name"], "world_horn", 6, 5):
@@ -11537,17 +11644,20 @@ async def world_ws_handler(request):
                 if bool(data.get("on")):
                     if me.get("jet") or me.get("heli") or me.get("drone") or (me.get("car") or me.get("ride")) or mid not in JETS: continue
                     spec = JETS[mid]
-                    if not _inv_jet(me["name"]).get(mid): await _w_sys(me, f"You do not own a {spec[0]}. Buy one in the shop (B)."); continue
+                    pid = data.get("pid"); pv = world_parked.get(pid) if isinstance(pid, int) and not isinstance(pid, bool) else None
+                    if not pv or pv["k"] != "jet" or pv["m"] != mid or pv["own"] != me["name"].lower():
+                        await _w_sys(me, "Walk up to your jet and press F to get in."); continue
+                    if (pv["x"] - me["x"]) ** 2 + (pv["z"] - me["z"]) ** 2 > 14.0 ** 2 or abs(pv["y"] - me["y"]) > 4.0:
+                        await _w_sys(me, "You are too far from your jet."); continue
                     if now < me.get("jet_ready", 0.0): await _w_sys(me, "The jet is being refuelled."); continue
-                    if not _w_supported(me["x"], me["y"], me["z"]):
-                        await _w_sys(me, "Stand on the ground to get into a jet."); continue
-                    sx, sy, sz = me["x"], me["y"], me["z"]
-                    hd = _w_jet_heading(sx, sy, sz, me["yaw"], spec)
+                    sx, sy, sz = pv["x"], pv["y"], pv["z"]
+                    hd = _w_jet_heading(sx, sy, sz, pv["yaw"], spec)
                     if hd is None:
                         await _w_sys(me, f"No room for a {spec[0]} here: it needs a clear strip of flat ground {JET_RUNWAY} blocks long and as wide as its wings, with nothing built on it. Try an open area (/spawn, or /goto somewhere empty)."); continue
+                    await _veh_unpark(pv["id"])
                     me["armed"] = False
                     me["jet"] = {"m": mid, "x": sx, "y": sy, "z": sz, "yaw": hd, "pitch": 128, "roll": 128, "t": now, "hb": JET_BURST, "v": 0.0, "ver": 1}
-                    if hd != me["yaw"]: await _w_sys(me, "The way you were facing was blocked, so the jet is lined up along the nearest clear strip.")
+                    if hd != pv["yaw"]: await _w_sys(me, "The way it was facing was blocked, so the jet is lined up along the nearest clear strip.")
                     await _w_send(me, {"t": "jstart", "m": mid, "x": sx, "y": sy, "z": sz, "yaw": hd})
                     await _w_send_inv(me)
                     await _w_broadcast({"t": "jr", "id": me["id"], "on": True, "m": mid, "name": me["name"], "x": sx, "y": sy, "z": sz}, exclude=me["id"])
@@ -11573,18 +11683,21 @@ async def world_ws_handler(request):
                 mid = data.get("m")
                 if bool(data.get("on")):
                     if me.get("heli") or me.get("drone") or me.get("jet") or (me.get("car") or me.get("ride")) or mid not in HELIS: continue
-                    st = _inv_heli(me["name"]).get(mid)
                     spec = HELIS[mid]
-                    if not st: await _w_sys(me, f"You do not own a {spec[0]}. Buy one in the shop (B)."); continue
+                    pid = data.get("pid"); pv = world_parked.get(pid) if isinstance(pid, int) and not isinstance(pid, bool) else None
+                    if not pv or pv["k"] != "heli" or pv["m"] != mid or pv["own"] != me["name"].lower():
+                        await _w_sys(me, "Walk up to your helicopter and press F to fly it."); continue
+                    if (pv["x"] - me["x"]) ** 2 + (pv["z"] - me["z"]) ** 2 > 12.0 ** 2 or abs(pv["y"] - me["y"]) > 4.0:
+                        await _w_sys(me, "You are too far from your helicopter."); continue
                     if now < me.get("heli_ready", 0.0): await _w_sys(me, "The helicopter is being refuelled."); continue
-                    if not _w_supported(me["x"], me["y"], me["z"]):
-                        await _w_sys(me, "Stand on the ground to start a helicopter."); continue
-                    sx, sy, sz = me["x"], me["y"], me["z"]
+                    sx, sy, sz = pv["x"], pv["y"], pv["z"]
                     if not _w_heli_clear(sx, sy, sz, spec):
-                        await _w_sys(me, f"There is not enough open space here for a {spec[0]}. Find a clearing."); continue
+                        await _w_sys(me, f"There is not enough open space around your {spec[0]} to start it. Move it to a clearing."); continue
+                    hyaw = pv["yaw"]
+                    await _veh_unpark(pv["id"])
                     me["armed"] = False
-                    me["heli"] = {"m": mid, "x": sx, "y": sy, "z": sz, "yaw": me["yaw"], "pitch": 128, "roll": 128, "t": now, "hb": HELI_BURST, "v": 0.0, "ver": 1}
-                    await _w_send(me, {"t": "hstart", "m": mid, "x": sx, "y": sy, "z": sz})
+                    me["heli"] = {"m": mid, "x": sx, "y": sy, "z": sz, "yaw": hyaw, "pitch": 128, "roll": 128, "t": now, "hb": HELI_BURST, "v": 0.0, "ver": 1}
+                    await _w_send(me, {"t": "hstart", "m": mid, "x": sx, "y": sy, "z": sz, "yaw": hyaw})
                     await _w_send_inv(me)
                     await _w_broadcast({"t": "hr", "id": me["id"], "on": True, "m": mid, "name": me["name"], "x": sx, "y": sy, "z": sz}, exclude=me["id"])
                 elif me.get("heli"):
@@ -11634,12 +11747,10 @@ async def world_ws_handler(request):
                 if cc.get("pass"): await _w_car_riders_out(cc, "The driver left.")
         if me is not None and me.get("jet"):
             jj = me["jet"]; me["jet"] = None
-            if not _w_heli_landed(jj["x"], round(jj["y"]), jj["z"]):          # leaving mid-flight is a crash
-                _inv_take(me["name"].lower(), "jet", jj["m"]); _inv_touch()
+            if _w_heli_landed(jj["x"], round(jj["y"]), jj["z"]): await _veh_park("jet", jj["m"], me["name"].lower(), me["name"], jj["x"], round(jj["y"]), jj["z"], jj["yaw"])      # leaving mid-flight is a crash: it is lost
         if me is not None and me.get("heli"):
             hh = me["heli"]; me["heli"] = None
-            if not _w_supported(hh["x"], hh["y"], hh["z"]):                 # leaving mid-flight is a crash
-                _inv_take(me["name"].lower(), "heli", hh["m"]); _inv_touch()
+            if _w_supported(hh["x"], hh["y"], hh["z"]): await _veh_park("heli", hh["m"], me["name"].lower(), me["name"], hh["x"], hh["y"], hh["z"], hh["yaw"])      # leaving mid-flight is a crash: it is lost
         if me is not None and world_players.get(me["id"]) is me:
             world_players.pop(me["id"], None)
             for q in world_players.values(): q["seen"].pop(me["id"], None); q.get("dseen", {}).pop(me["id"], None); q.get("hseen", {}).pop(me["id"], None); q.get("jseen", {}).pop(me["id"], None); q.get("cseen", {}).pop(me["id"], None)

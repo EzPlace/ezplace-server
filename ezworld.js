@@ -838,7 +838,8 @@
           var ct = contactAt(nx, nz), jn = 1.28 * vn, tvx = vx - vn * nxn, tvz = vz - vn * nzn, fr = Math.exp(-2.5 * h) * (1 - Math.min(0.35, vn * 0.012));
           vx = tvx * fr - 0.28 * vn * nxn; vz = tvz * fr - 0.28 * vn * nzn;                         // slide along it, losing a little to scraping; bounce back off it a little
           if (ct) c.spin = Math.max(-4.5, Math.min(4.5, (c.spin || 0) + 0.45 * (ct[1] * (-nxn * jn) - ct[0] * (-nzn * jn)) / k2));       // hit with the left front and the nose is pushed round to the left
-          if (!ev || vn > ev.spd) ev = { res: vn >= CAR_CRASH_MIN ? 'crash' : 'bump', spd: vn, dx: nxn, dz: nzn };
+          var inten = vn + 0.09 * Math.sqrt(tvx * tvx + tvz * tvz);                                     // how hard the impact was: straight in counts most, scraping a bit
+          if (!ev || inten > ev.spd) ev = { res: inten >= CAR_CRASH_MIN ? 'crash' : 'bump', spd: inten, dx: nxn, dz: nzn };
           c.vf = vx * d1[0] + vz * d1[1]; c.vl = vx * d1[2] + vz * d1[3];
         }
         if (slide === 1) { c.x += vx * h; pr = pbx; } else if (slide === 2) { c.z += vz * h; pr = pbz; } else probe(c.x, c.z, pa);
@@ -1207,6 +1208,9 @@
       case 'hx': addWreck(m); break;
       case 'cstart': startCar(m); break;
       case 'cend': endCar(m); break;
+      case 'pks': (m.list || []).forEach(addParked); break;
+      case 'pk': addParked(m); break;
+      case 'pgone': dropParked(m.id); break;
       case 'rstart': startRide(m); break;
       case 'rend': endRide(m); break;
       case 'ctp': if (G.car) { var cd = carDirs(G.car.yaw); G.car.x = m.x; G.car.y = m.y; G.car.z = m.z; G.car.vf = (m.v ? m.v[0] * cd[0] + m.v[2] * cd[1] : 0); G.car.vl = (m.v ? m.v[0] * cd[2] + m.v[2] * cd[3] : 0); G.car.vy = 0; G.car.onGround = true; } break;
@@ -1384,7 +1388,7 @@
   }
 
   // ---- the hotbar (nine slots, keys 1 to 9) and the inventory screen (Tab): every item you own can be put in any slot
-  var SLOT_N = 9, SLOT_DEFAULT = ['rocket', 'drone', 'heli', 'jet', 'car', 'grapple', '', '', ''], GRAPPLE_RANGE = 70;
+  var SLOT_N = 9, SLOT_DEFAULT = ['rocket', 'drone', 'grapple', '', '', '', '', '', ''], GRAPPLE_RANGE = 70;
   function slotList() {
     var sl = G.inv.slots, custom = Array.isArray(sl) && sl.some(function (x) { return x; }), l = (custom ? sl : SLOT_DEFAULT).slice(0, SLOT_N);
     while (l.length < SLOT_N) l.push('');
@@ -1396,12 +1400,7 @@
     if (k === 'rocket') return { k: k, name: 'Rockets', n: i.rockets, owned: i.rockets > 0, active: !!i.armed };
     if (k === 'drone') return { k: k, name: 'FPV drone', n: 0, owned: !!i.drone, active: !!G.drone };
     if (k === 'grapple') return { k: k, name: 'Grappling hook', n: 0, owned: !!i.grapple, active: !!G.grapEq };
-    var tab = k === 'heli' ? i.heli : k === 'jet' ? i.jet : k === 'car' ? i.car : null; if (!tab) return null;
-    var specs = k === 'heli' ? HELIS : k === 'jet' ? JETS : CARS, ids = k === 'heli' ? HELI_IDS : k === 'jet' ? JET_IDS : CAR_IDS;
-    if (!m) { var sel = k === 'heli' ? G.hsel : k === 'jet' ? G.jsel : G.csel; m = sel && tab[sel] ? sel : (ids.filter(function (q) { return tab[q]; }).pop() || ''); }      // "a helicopter": the one you used last
-    if (!m || !specs[m]) return { k: k, m: '', name: k === 'heli' ? 'Helicopter' : k === 'jet' ? 'Fighter jet' : 'Car', n: 0, owned: false, active: false };
-    var act = k === 'heli' ? G.heli && G.heli.m === m : k === 'jet' ? G.jet && G.jet.m === m : G.car && G.car.m === m;
-    return { k: k, m: m, name: specs[m].name, n: tab[m] || 0, owned: (tab[m] || 0) > 0, active: !!act };
+    return null;                                   // helicopters, jets and cars are parked in the world, not carried
   }
   function slotCss() {
     if (document.getElementById('ew-slot-css')) return;
@@ -1437,9 +1436,6 @@
     if (it.k === 'rocket') { if (free) setArmed(!G.inv.armed); }
     else if (it.k === 'drone') toggleDrone();
     else if (it.k === 'grapple') { if (!free) return; G.grapEq = !G.grapEq; if (G.grapEq && G.inv.armed) setArmed(false); if (!G.grapEq) endGrapple(true); sys(G.grapEq ? 'Grappling hook ready. Hold left click on a block to swing from it: W reels in, S lets rope out, Space launches you off it, let go of the button to fly.' : 'Grappling hook put away.'); renderInv(); }
-    else if (it.k === 'heli') { if (!G.heli) G.hsel = it.m; toggleHeli(); }
-    else if (it.k === 'jet') { if (!G.jet) G.jsel = it.m; toggleJet(); }
-    else if (it.k === 'car') { if (G.car) send({ t: 'car', a: 'stow' }); else { G.csel = it.m; summonCar(); } }
   }
   function invOpen() { var e = $('ew-inv'); return !!e && e.style.display === 'flex'; }
   function openInv() {
@@ -1462,9 +1458,6 @@
     if (i.rockets > 0) out.push({ s: 'rocket', name: 'Rocket launcher', sub: i.rockets + ' rockets' });
     if (i.drone) out.push({ s: 'drone', name: 'FPV drone', sub: 'speed level ' + (i.dlevel | 0) });
     if (i.grapple) out.push({ s: 'grapple', name: 'Grappling hook', sub: 'hold left click to reel in' });
-    HELI_IDS.forEach(function (m) { if ((i.heli || {})[m] > 0) out.push({ s: 'heli:' + m, name: HELIS[m].name, sub: 'helicopter' + (i.heli[m] > 1 ? ' ×' + i.heli[m] : '') }); });
-    JET_IDS.forEach(function (m) { if ((i.jet || {})[m] > 0) out.push({ s: 'jet:' + m, name: JETS[m].name, sub: 'fighter jet' + (i.jet[m] > 1 ? ' ×' + i.jet[m] : '') }); });
-    CAR_IDS.forEach(function (m) { if ((i.car || {})[m] > 0) out.push({ s: 'car:' + m, name: CARS[m].name, sub: 'car' + (i.car[m] > 1 ? ' ×' + i.car[m] : '') }); });
     return out;
   }
   function saveSlots(list) { G.inv.slots = list.slice(0, SLOT_N); send({ t: 'slots', list: G.inv.slots }); G.inSel = ''; G.inSrc = -1; renderInvPanel(); renderSlots(); }
@@ -1771,23 +1764,18 @@
     HELI_IDS.forEach(function (id) { if (own[id] > 0) best = id; });
     return best;
   }
-  function toggleHeli() {
-    if (G.heli) { if (!G.heli.onGround) { sys('Land the helicopter first, then press 3 to get out.'); return; } send({ t: 'heli', on: false }); return; }
-    if (G.drone || G.jet || G.car) return;
-    var own = G.inv.heli || {}, id = G.hsel && own[G.hsel] > 0 ? G.hsel : myHeliBest();
-    if (!id) { sys('You do not own a helicopter. Buy one in the shop (B).'); return; }
-    if (!G.me || !G.me.onGround) { sys('Stand on the ground to start a helicopter.'); return; }
-    G.hsel = id; send({ t: 'heli', on: true, m: id });
+  function toggleHeli() {                          // F while flying: get out once it has landed
+    if (G.heli) { if (!G.heli.onGround) { sys('Land the helicopter first, then press F to get out.'); return; } send({ t: 'heli', on: false }); }
   }
   function startHeli(m) {
-    var sp = hspec(m.m);
-    G.heli = { m: m.m, x: m.x, y: m.y + 0.03, z: m.z, vx: 0, vy: 0, vz: 0, yaw: G.me.yaw, wy: 0, pt: 0, rl: 0, rpm: 0, onGround: true, ang: 0, crashAt: 0, why: '', lastSent: '', sent: 0, view: 0 };
+    var sp = hspec(m.m), hy = m.yaw !== undefined ? m.yaw / 256 * 2 * Math.PI : G.me.yaw;
+    G.heli = { m: m.m, x: m.x, y: m.y + 0.03, z: m.z, vx: 0, vy: 0, vz: 0, yaw: hy, wy: 0, pt: 0, rl: 0, rpm: 0, onGround: true, ang: 0, crashAt: 0, why: '', lastSent: '', sent: 0, view: 0 };
     G.hcam = { yaw: 0, pitch: -0.22, dist: sp.chase, idle: 0 };
-    G.hpose = { x: m.x, y: m.y + 3, z: m.z, yaw: G.me.yaw, pitch: -0.22 };
+    G.hpose = { x: m.x, y: m.y + 3, z: m.z, yaw: hy, pitch: -0.22 };
     G.inv.armed = false; G.hsel = m.m;
     heliCss(); heliHud(true);
     $('ew-cross').style.display = 'none';
-    sys('Starting the ' + sp.name + '. When the rotor is up to speed press Space to lift. W/S pitch, A/D bank, Q/E turn, Space up, Shift down, V changes the camera, 3 gets you out once landed.');
+    sys('Starting the ' + sp.name + '. When the rotor is up to speed press Space to lift. W/S pitch, A/D bank, Q/E turn, Space up, Shift down, V changes the camera, F gets you out once landed.');
     renderInv();
   }
   function endHeli(m) {
@@ -1948,9 +1936,9 @@
     G.helis.forEach(function (o) {
       var k = Math.min(1, dt * 10);
       o.x += (o.tx - o.x) * k; o.y += (o.ty - o.y) * k; o.z += (o.tz - o.z) * k;
-      o.yaw += angDiff(o.yaw, o.tyaw) * k; o.pt += (o.tpt - o.pt) * k; o.rl += (o.trl - o.rl) * k; o.ang += dt * 40;
+      o.yaw += angDiff(o.yaw, o.tyaw) * k; o.pt += (o.tpt - o.pt) * k; o.rl += (o.trl - o.rl) * k; if (!o.parked) o.ang += dt * 40;                 // a parked helicopter's rotor is still
       var dx = o.x - ex, dz = o.z - ez; if (dx * dx + dz * dz > 170 * 170 || !HELIS[o.m]) return;
-      r.draw(o.m, heliModelMat(o.x, o.y, o.z, o.yaw, o.pt, o.rl), vp, cam, fn, ff, o.ang, 0.9, 0);
+      r.draw(o.m, heliModelMat(o.x, o.y, o.z, o.yaw, o.pt, o.rl), vp, cam, fn, ff, o.ang, o.parked ? 0 : 0.9, 0);
     });
     for (var i = G.wrecks.length - 1; i >= 0; i--) {
       var w = G.wrecks[i], age = (now - w.t0) / 1000;
@@ -2021,16 +2009,14 @@
     var own = G.inv.heli || {}, prices = G.inv.hp || {}, html = '<h4>Helicopters</h4>';
     HELI_IDS.forEach(function (id) {
       var sp = HELIS[id], price = prices[id] || sp.price, st = own[id], img = heliThumb(id);
-      var btn1 = st > 0 ? '<button class="win-btn" data-h="launch" data-id="' + id + '"' + (G.heli ? ' disabled' : '') + '>' + (G.heli && G.heli.m === id ? 'Flying' : 'Launch') + '</button>'
-        : '<button class="win-btn" data-h="buy" data-id="' + id + '">' + (G.hArm === id ? 'Click again to confirm' : 'Buy') + '</button>';
-      html += '<div class="ew-hcard">' + (img ? '<img alt="" src="' + img + '">' : '<img alt="">') + '<div class="nfo"><b>' + esc(sp.name) + '</b><small>' + esc(sp.facts) + '</small><span>' + fmt(price) + ' PlaceBux' + (st > 0 ? ' · owned' + (st > 1 ? ' ×' + st : '') : '') + ' · top speed ' + sp.vmax + ' b/s</span></div><div class="act">' + btn1 + (st > 0 && st < 5 ? '<button class="win-btn" data-h="buy" data-id="' + id + '">' + (G.hArm === id ? 'Click again to confirm' : 'Buy another') + '</button>' : '') + '</div></div>';
+      var btn1 = '<button class="win-btn" data-h="buy" data-id="' + id + '">' + (G.hArm === id ? 'Click again to confirm' : 'Buy') + '</button>';
+      html += '<div class="ew-hcard">' + (img ? '<img alt="" src="' + img + '">' : '<img alt="">') + '<div class="nfo"><b>' + esc(sp.name) + '</b><small>' + esc(sp.facts) + '</small><span>' + fmt(price) + ' PlaceBux' + (st > 0 ? ' · you have ' + st + ' (parked in the world)' : '') + ' · top speed ' + sp.vmax + ' b/s</span></div><div class="act">' + btn1 + '' + '</div></div>';
     });
     if (box.dataset.sig !== html) { box.dataset.sig = html; box.innerHTML = html; }
   }
   function heliShopClick(e) {
     var t = e.target; if (!t || !t.getAttribute || !t.getAttribute('data-h')) return;
     var id = t.getAttribute('data-id'), kind = t.getAttribute('data-h'), prices = G.inv.hp || {}, price = prices[id] || HELIS[id].price, now = performance.now();
-    if (kind === 'launch') { closeShop(); G.hsel = id; toggleHeli(); return; }
     var item = id, cost = price;
     if (G.hArm === item && now < G.hArmT) { G.hArm = ''; send({ t: 'buy', item: item }); renderInv(); return; }
     if (balance() < cost) { $('ew-shop-note').textContent = 'You need ' + fmt(cost) + ' PlaceBux (you have ' + fmt(balance()) + ').'; return; }
@@ -2055,13 +2041,28 @@
     }
     return null;
   }
-  function toggleJet() {
-    if (G.jet) { if (!G.jet.onGround || G.jet.speed > 4) { sys('Land and stop the jet first, then press 4 to get out.'); return; } send({ t: 'jet', on: false }); return; }
-    if (G.drone || G.heli || G.car) return;
-    var own = G.inv.jet || {}, id = G.jsel && own[G.jsel] ? G.jsel : JET_IDS.filter(function (k) { return own[k]; }).pop();
-    if (!id) { sys('You do not own a jet. Buy one in the shop (B).'); return; }
-    if (!G.me || !G.me.onGround) { sys('Stand on the ground to get into a jet.'); return; }
-    G.jsel = id; send({ t: 'jet', on: true, m: id });
+  function toggleJet() {                           // F while flying: get out once it has landed and stopped
+    if (G.jet) { if (!G.jet.onGround || G.jet.speed > 4) { sys('Land and stop the jet first, then press F to get out.'); return; } send({ t: 'jet', on: false }); }
+  }
+  function nearestParked() {                       // your own parked helicopter or jet within reach: { o, kind, d }
+    var m = G.me, me = String(G.opts.username || '').toLowerCase(), best = null; if (!m) return null;
+    [[G.helis, 'heli', 11], [G.jets, 'jet', 13]].forEach(function (pair) {
+      pair[0].forEach(function (o) {
+        if (!o.parked || String(o.name || '').toLowerCase() !== me) return;
+        var dx = o.x - m.x, dz = o.z - m.z, d = Math.sqrt(dx * dx + dz * dz);
+        if (d < pair[2] && Math.abs(o.y - m.y) < 4 && (!best || d < best.d)) best = { o: o, kind: pair[1], d: d };
+      });
+    });
+    return best;
+  }
+  function addParked(v) {                          // a helicopter or jet that somebody has left on the ground
+    if (!v || typeof v.id !== 'number') return;
+    var key = 'p' + v.id, yaw = (v.yaw | 0) / 256 * 2 * Math.PI, map = v.k === 'heli' ? G.helis : G.jets;
+    map.set(key, { id: key, pid: v.id, m: v.m, name: String(v.by || ''), x: v.x, y: v.y, z: v.z, tx: v.x, ty: v.y, tz: v.z, yaw: yaw, tyaw: yaw, pt: 0, rl: 0, tpt: 0, trl: 0, ang: 0, el: null, fresh: false, lx: v.x, lz: v.z, spd: 0, parked: true });
+  }
+  function dropParked(id) {
+    var key = 'p' + id;
+    [G.helis, G.jets].forEach(function (map) { var o = map.get(key); if (o) { if (o.el) o.el.remove(); map.delete(key); } });
   }
   function startJet(m) {
     var sp = jspec(m.m), yaw = m.yaw !== undefined ? m.yaw / 256 * 2 * Math.PI : G.me.yaw;
@@ -2243,16 +2244,14 @@
     var own = G.inv.jet || {}, prices = G.inv.jp || {}, html = '<h4>Fighter jets</h4>';
     JET_IDS.forEach(function (id) {
       var sp = JETS[id], price = prices[id] || sp.price, st = own[id], img = jetThumb(id);
-      var btn1 = st ? '<button class="win-btn" data-j="launch" data-id="' + id + '"' + (G.jet || G.heli || G.drone ? ' disabled' : '') + '>' + (G.jet && G.jet.m === id ? 'Flying' : 'Get in') + '</button>'
-        : '<button class="win-btn" data-j="buy" data-id="' + id + '">' + (G.jArm === id ? 'Click again to confirm' : 'Buy') + '</button>';
-      html += '<div class="ew-hcard">' + (img ? '<img alt="" src="' + img + '">' : '<img alt="">') + '<div class="nfo"><b>' + esc(sp.name) + '</b><small>' + esc(sp.facts) + '</small><span>' + fmt(price) + ' PlaceBux' + (st ? ' · owned' + (st > 1 ? ' ×' + st : '') : '') + ' · top speed ' + Math.round(sp.vmax * 3.6) + ' km/h (Mach ' + sp.mach + ' real)</span></div><div class="act">' + btn1 + (st > 0 && st < 5 ? '<button class="win-btn" data-j="buy" data-id="' + id + '">' + (G.jArm === id ? 'Click again to confirm' : 'Buy another') + '</button>' : '') + '</div></div>';
+      var btn1 = '<button class="win-btn" data-j="buy" data-id="' + id + '">' + (G.jArm === id ? 'Click again to confirm' : 'Buy') + '</button>';
+      html += '<div class="ew-hcard">' + (img ? '<img alt="" src="' + img + '">' : '<img alt="">') + '<div class="nfo"><b>' + esc(sp.name) + '</b><small>' + esc(sp.facts) + '</small><span>' + fmt(price) + ' PlaceBux' + (st ? ' · you have ' + st + ' (parked in the world)' : '') + ' · top speed ' + Math.round(sp.vmax * 3.6) + ' km/h (Mach ' + sp.mach + ' real)</span></div><div class="act">' + btn1 + '' + '</div></div>';
     });
     if (box.dataset.sig !== html) { box.dataset.sig = html; box.innerHTML = html; }
   }
   function jetShopClick(e) {
     var t = e.target; if (!t || !t.getAttribute || !t.getAttribute('data-j')) return;
     var id = t.getAttribute('data-id'), kind = t.getAttribute('data-j'), prices = G.inv.jp || {}, price = prices[id] || JETS[id].price, now = performance.now();
-    if (kind === 'launch') { closeShop(); G.jsel = id; toggleJet(); return; }
     if (G.jArm === id && now < G.jArmT) { G.jArm = ''; send({ t: 'buy', item: id }); renderInv(); return; }
     if (balance() < price) { $('ew-shop-note').textContent = 'You need ' + fmt(price) + ' PlaceBux (you have ' + fmt(balance()) + ').'; return; }
     $('ew-shop-note').textContent = ''; G.jArm = id; G.jArmT = now + 3000; renderInv();
@@ -2396,21 +2395,20 @@
     G.cars.forEach(function (o) { var dx = o.x - m.x, dz = o.z - m.z, d = dx * dx + dz * dz; if (d < bd && Math.abs(o.y - m.y) < 3) { bd = d; best = o; } });
     return best;
   }
-  function summonCar() {
-    if (G.car || G.drone || G.heli || G.jet) return;
-    var own = G.inv.car || {}, id = G.csel && own[G.csel] ? G.csel : CAR_IDS.filter(function (k) { return own[k]; }).pop();
-    if (!id) { sys('You do not own a car. Buy one in the shop (B).'); return; }
-    if (!G.me || !G.me.onGround) { sys('Stand on the ground to bring out a car.'); return; }
-    G.csel = id; send({ t: 'car', a: 'summon', m: id });
-  }
   function carUse() {                              // F: get out of your car, or into the nearest one (somebody else's: hold F to hijack it)
     if (G.ride) { send({ t: 'car', a: 'exit' }); return; }
+    if (G.heli) { toggleHeli(); return; }
+    if (G.jet) { toggleJet(); return; }
     if (G.car) {
       if (Math.abs(G.car.vf) > 6) { sys('Slow down before you get out.'); return; }
       send({ t: 'car', a: 'exit' }); return;
     }
-    if (G.drone || G.heli || G.jet) return;
-    var o = nearestCar(); if (!o) return;
+    if (G.drone) return;
+    var o = nearestCar(), pa = nearestParked();
+    if (pa && (!o || pa.d < Math.sqrt((o.x - G.me.x) * (o.x - G.me.x) + (o.z - G.me.z) * (o.z - G.me.z)))) {       // your own aircraft is nearer than any car: climb in
+      send({ t: pa.kind, on: true, m: pa.o.m, pid: pa.o.pid }); return;
+    }
+    if (!o) return;
     if (o.flags & 4) {                              // somebody is driving it: a quick tap rides along, holding F takes it from them
       clearTimeout(G.fTapT); G.fTap = { id: o.id }; var gg = G;
       G.fTapT = setTimeout(function () { if (G === gg && G.fTap) { var id = G.fTap.id; G.fTap = null; if (G.keys.KeyF) send({ t: 'car', a: 'enter', id: id }); } }, 260);
@@ -2621,7 +2619,12 @@
       return;
     }
     if (now - (G.cphAt || 0) < 150) return; G.cphAt = now;
-    var o = nearestCar();
+    var o = nearestCar(), pa = nearestParked();
+    if (pa && (!o || pa.d < Math.sqrt((o.x - G.me.x) * (o.x - G.me.x) + (o.z - G.me.z) * (o.z - G.me.z)))) {
+      pr.style.display = 'block'; pr.querySelector('.pb').style.display = 'none';
+      pr.querySelector('.tx').textContent = (pa.kind === 'heli' ? HELIS : JETS)[pa.o.m].name + ': press F to ' + (pa.kind === 'heli' ? 'fly it' : 'get in');
+      return;
+    }
     if (!o) { pr.style.display = 'none'; return; }
     var mine = o.id === G.inv.ccid;
     pr.style.display = 'block'; pr.querySelector('.pb').style.display = 'none';
@@ -2638,12 +2641,14 @@
     dv.setUint8(0, 5); dv.setInt16(1, qx, true); dv.setInt16(3, qy, true); dv.setInt16(5, qz, true); dv.setUint8(7, yaw); dv.setInt8(8, st); dv.setUint8(9, flags);
     G.ws.send(b);
   }
-  function carImpact(c, ev, sp) {                    // something was hit: tell the server, dent the car at once, shake and crunch
+  function carImpact(c, ev, sp) {                    // something was hit: tell the server, dent the car at once, shake and crunch. The server works out the damage and sends it back.
+    var nowI = performance.now();
+    if (nowI - (c.impT || 0) < 450) return;          // grinding along a wall is one impact, not sixty a second
+    c.impT = nowI;
     send({ t: 'ccrash', v: ev.spd, dx: ev.dx, dz: ev.dz });
     var dmg = (ev.spd - CAR_CRASH_MIN) * 2.4 + 2, d = carDirs(c.yaw), along = ev.dx * d[0] + ev.dz * d[1], side = ev.dx * d[2] + ev.dz * d[3];
     if (Math.abs(along) >= Math.abs(side)) c.dents[along > 0 ? 0 : 1] = Math.min(1, c.dents[along > 0 ? 0 : 1] + dmg / 70); else c.dents[side > 0 ? 3 : 2] = Math.min(1, c.dents[side > 0 ? 3 : 2] + dmg / 80);
-    c.dmg = Math.min(99, c.dmg + dmg);
-    G.shake = performance.now() + Math.min(600, 150 + ev.spd * 10);
+    G.shake = nowI + Math.min(600, 150 + ev.spd * 10);
     crashSound(ev.spd);
   }
   function carCircles(o, sp2) {                    // a car as two circles, one towards each end
@@ -2670,6 +2675,7 @@
       vx += hit.nx * jn; vz += hit.nz * jn;
       c.vf = vx * d0[0] + vz * d0[1]; c.vl = vx * d0[2] + vz * d0[3];
       c.spin = Math.max(-4.5, Math.min(4.5, (c.spin || 0) + 0.45 * ((hit.pz - c.z) * hit.nx * jn - (hit.px - c.x) * hit.nz * jn) / k2));
+      if (now - (c.carHitT || 0) > 300 && -vr > 3) send({ t: 'ccar', id: o.id, v: -vr });
       if (now - (c.carHitT || 0) > 300 && -vr > 2) { c.carHitT = now; if (G.aud) noiseHit(G.aud, Math.min(0.5, 0.1 + -vr * 0.02), 0.2, 800, 150, 0); G.shake = Math.max(G.shake || 0, now + Math.min(400, 100 + -vr * 12)); }
     }
     return true;
@@ -3072,16 +3078,14 @@
     var own = G.inv.car || {}, prices = G.inv.cp || {}, html = '<h4>Cars</h4><div class="warn">Cars take damage. Crash one until it is totaled and it is gone for good. Anyone can hijack a parked car.</div><div class="warn" style="color:var(--text-secondary)">Engine sounds are real recordings from Wikimedia Commons (CC BY 3.0): ' + CAR_IDS.map(function (k) { return CARS[k].name + ' - ' + esc(SND_CREDITS[k] || ''); }).join('; ') + '.</div>';
     CAR_IDS.forEach(function (id) {
       var sp = CARS[id], price = prices[id] || sp.price, st = own[id], img = carThumb(id);
-      var btn1 = st ? '<button class="win-btn" data-c="launch" data-id="' + id + '"' + (G.car || G.drone || G.heli || G.jet ? ' disabled' : '') + '>' + (G.car && G.car.m === id ? 'Driving' : 'Bring out') + '</button>'
-        : '<button class="win-btn" data-c="buy" data-id="' + id + '">' + (G.cArm === id ? 'Click again to confirm' : 'Buy') + '</button>';
-      html += '<div class="ew-hcard">' + (img ? '<img alt="" src="' + img + '">' : '<img alt="">') + '<div class="nfo"><b>' + esc(sp.name) + '</b><small>' + esc(sp.facts) + '</small><span>' + fmt(price) + ' PlaceBux' + (st ? ' · owned' + (st > 1 ? ' ×' + st : '') : '') + ' · top speed ' + Math.round(sp.vmax * 3.6) + ' km/h</span>' + carCredit(id) + '</div><div class="act">' + btn1 + (st > 0 && st < 5 ? '<button class="win-btn" data-c="buy" data-id="' + id + '">' + (G.cArm === id ? 'Click again to confirm' : 'Buy another') + '</button>' : '') + '</div></div>';
+      var btn1 = '<button class="win-btn" data-c="buy" data-id="' + id + '">' + (G.cArm === id ? 'Click again to confirm' : 'Buy') + '</button>';
+      html += '<div class="ew-hcard">' + (img ? '<img alt="" src="' + img + '">' : '<img alt="">') + '<div class="nfo"><b>' + esc(sp.name) + '</b><small>' + esc(sp.facts) + '</small><span>' + fmt(price) + ' PlaceBux' + (st ? ' · you have ' + st + ' (parked in the world)' : '') + ' · top speed ' + Math.round(sp.vmax * 3.6) + ' km/h</span>' + carCredit(id) + '</div><div class="act">' + btn1 + '' + '</div></div>';
     });
     if (box.dataset.sig !== html) { box.dataset.sig = html; box.innerHTML = html; }
   }
   function carShopClick(e) {
     var t = e.target; if (!t || !t.getAttribute || !t.getAttribute('data-c')) return;
     var id = t.getAttribute('data-id'), kind = t.getAttribute('data-c'), prices = G.inv.cp || {}, price = prices[id] || CARS[id].price, now = performance.now();
-    if (kind === 'launch') { closeShop(); G.csel = id; summonCar(); return; }
     if (G.cArm === id && now < G.cArmT) { G.cArm = ''; send({ t: 'buy', item: id }); renderInv(); return; }
     if (balance() < price) { $('ew-shop-note').textContent = 'You need ' + fmt(price) + ' PlaceBux (you have ' + fmt(balance()) + ').'; return; }
     $('ew-shop-note').textContent = ''; G.cArm = id; G.cArmT = now + 3000; renderInv();
@@ -3419,7 +3423,7 @@
   }
 
   window.EzWorld = { open: open, close: function () { close(false); } };
-  window.EzWorld._t = { carState: function () { return G && G.car; }, audState: function () { return G && G.aud; }, loadCarSound: loadCarSound, getParts: function () { return G && G.parts; }, getSkid: function () { return G && G.sk; }, EP: EP, engineState: engineState, stepCar: stepCar, CARS: CARS, cspec: cspec, carGroundAt: carGroundAt, stepWreck: stepWreck, stepJet: stepJet, jetHit: jetHit, JETS: JETS, jspec: jspec, jetBasis: jetBasis, jetAngles: jetAngles, jetMat: jetMat, stepHeli: stepHeli, heliHit: heliHit, HELIS: HELIS, heliModelMat: heliModelMat, stepDrone: stepDrone, droneHits: droneHits, escapeBlocks: escapeBlocks, headingOf: headingOf, windName: windName, drawCompass: drawCompass, getBlock: getBlock, setBlock: setBlock, loadChunkFrame: loadChunkFrame, meshChunk: meshChunk, raycast: raycast, stepPlayer: stepPlayer, getCars: function () { return G && G.cars; }, getRide: function () { return G && G.ride; }, getRpose: function () { return G && G.rpose; }, getMe: function () { return G && G.me; }, getGr: function () { return G && G.gr; },
+  window.EzWorld._t = { carState: function () { return G && G.car; }, audState: function () { return G && G.aud; }, loadCarSound: loadCarSound, getParts: function () { return G && G.parts; }, getSkid: function () { return G && G.sk; }, EP: EP, engineState: engineState, stepCar: stepCar, CARS: CARS, cspec: cspec, carGroundAt: carGroundAt, stepWreck: stepWreck, stepJet: stepJet, jetHit: jetHit, JETS: JETS, jspec: jspec, jetBasis: jetBasis, jetAngles: jetAngles, jetMat: jetMat, stepHeli: stepHeli, heliHit: heliHit, HELIS: HELIS, heliModelMat: heliModelMat, stepDrone: stepDrone, droneHits: droneHits, escapeBlocks: escapeBlocks, headingOf: headingOf, windName: windName, drawCompass: drawCompass, getBlock: getBlock, setBlock: setBlock, loadChunkFrame: loadChunkFrame, meshChunk: meshChunk, raycast: raycast, stepPlayer: stepPlayer, getHeli: function () { return G && G.heli; }, getHelis: function () { return G && G.helis; }, getJets: function () { return G && G.jets; }, getCars: function () { return G && G.cars; }, getRide: function () { return G && G.ride; }, getRpose: function () { return G && G.rpose; }, getMe: function () { return G && G.me; }, getGr: function () { return G && G.gr; },
                         collidesAt: collidesAt, perspective: perspective, viewMatrix: viewMatrix, mul: mul, project: project, chunks: chunks, ckey: ckey, setPal: function (p) { PAL = p; },
                         newChunk: newChunk, overlapsPlayer: overlapsPlayer };
 })();
